@@ -41,7 +41,7 @@ const KEPT_OTHER = [
   ['routers/web/auth/oauth2_provider.go', 'Bearer/Basic realm="Gitea OAuth2"', 'RFC 6750 challenge on OAuth2 token/userinfo endpoints, read by OAuth client libraries, not shown in browsers'],
   ['routers/api/packages/container/container.go', 'Basic realm="Gitea Container Registry"', 'OCI registry challenge parsed by docker/podman clients; asserted by tests/integration/api_packages_container_test.go'],
   ['routers/web/auth/oauth.go', 'User-Agent "Gitea <ver>"', 'outgoing HTTP User-Agent, not user-visible'],
-  ['modules/structs (migration service Title)', '"Gitea" migration source', 'names the upstream server type to migrate from'],
+  ['public/.well-known/security.txt', 'Contact/Policy go-gitea SECURITY.md URLs', 'upstream vulnerability contact until QuantGit has its own'],
   ['modules/templates/util_render.go:256', 'gitea-eclipse', 'CSS/SVG identifier for the "auto" theme icon'],
   ['public/assets/img/gitea.svg', 'gitea.svg', 'icon for the Gitea migration source and webhook type'],
   ['*', 'X-Gitea-* headers, GITEA_* env vars, gitea.dev/... module path, /api/v1', 'API and integration compatibility'],
@@ -125,8 +125,12 @@ const HOME_TMPL = `{{template "base/head" .}}
 {{template "base/footer" .}}
 `;
 
+// Main's decision: reword the comments, keep upstream Contact/Policy until QuantGit has its own.
 const SECURITY_TXT = `# This site runs QuantGit.
-# Report security problems to this site's administrator.
+# Report problems specific to this site to its administrator.
+# Vulnerabilities in the upstream code can be reported through the Contact link below.
+Contact: https://github.com/go-gitea/gitea/blob/main/SECURITY.md
+Policy: https://github.com/go-gitea/gitea/blob/main/SECURITY.md
 Preferred-Languages: en
 `;
 
@@ -167,7 +171,8 @@ const EDITS = [
 const FORBIDDEN_LINKS = /docs\.gitea\.com|about\.gitea\.com|gitea\.dev|go-gitea/;
 // templates/install.tmpl is excluded: it only renders before INSTALL_LOCK and keeps the
 // app.example.ini reference link and demo URL placeholder (contextual, kept like other docs links).
-const LINK_CLEAN_FILES = ['templates/base/footer_content.tmpl', 'templates/base/head_navbar.tmpl', 'templates/home.tmpl', 'public/.well-known/security.txt'];
+// public/.well-known/security.txt is excluded: it keeps the upstream Contact/Policy URLs on purpose.
+const LINK_CLEAN_FILES = ['templates/base/footer_content.tmpl', 'templates/base/head_navbar.tmpl', 'templates/home.tmpl'];
 
 function current(rel) {
   if (pending.has(rel)) return pending.get(rel);

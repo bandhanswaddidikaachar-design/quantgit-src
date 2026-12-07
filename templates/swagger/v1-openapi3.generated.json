@@ -11116,12 +11116,12 @@
     }
   },
   "info": {
-    "description": "This documentation describes the Gitea API.",
+    "description": "This documentation describes the QuantGit API.",
     "license": {
       "name": "MIT",
       "url": "http://opensource.org/licenses/MIT"
     },
-    "title": "Gitea API",
+    "title": "QuantGit API",
     "version": "0.0.0+GITEA-API-APP-VERSION"
   },
   "openapi": "3.0.3",
@@ -37657,7 +37657,7 @@
             "$ref": "#/components/responses/ServerVersion"
           }
         },
-        "summary": "Returns the version of the Gitea application",
+        "summary": "Returns the version of the QuantGit application",
         "tags": [
           "miscellaneous"
         ]

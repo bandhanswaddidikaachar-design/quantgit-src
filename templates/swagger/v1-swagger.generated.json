@@ -11,8 +11,8 @@
   ],
   "swagger": "2.0",
   "info": {
-    "description": "This documentation describes the Gitea API.",
-    "title": "Gitea API",
+    "description": "This documentation describes the QuantGit API.",
+    "title": "QuantGit API",
     "license": {
       "name": "MIT",
       "url": "http://opensource.org/licenses/MIT"
@@ -24845,7 +24845,7 @@
         "tags": [
           "miscellaneous"
         ],
-        "summary": "Returns the version of the Gitea application",
+        "summary": "Returns the version of the QuantGit application",
         "operationId": "getVersion",
         "responses": {
           "200": {

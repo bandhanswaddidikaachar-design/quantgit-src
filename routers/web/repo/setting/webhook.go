@@ -162,7 +162,7 @@ func WebhooksNew(ctx *context.Context) {
 	}
 	if hookType == "discord" {
 		ctx.Data["DiscordHook"] = map[string]any{
-			"Username": "Gitea",
+			"Username": "QuantGit",
 		}
 	}
 	ctx.Data["BaseLink"] = orCtx.LinkNew

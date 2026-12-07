@@ -149,8 +149,8 @@ var UI = struct {
 		Description string
 		Keywords    string
 	}{
-		Author:      "Gitea - Git with a cup of tea",
-		Description: "Gitea (Git with a cup of tea) is a painless self-hosted Git service written in Go",
+		Author:      "QuantGit",
+		Description: "QuantGit is a self-hosted Git service",
 		Keywords:    "go,git,self-hosted,gitea",
 	},
 }

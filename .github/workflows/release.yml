@@ -1,0 +1,198 @@
+name: release
+
+# Builds the QuantGit linux-amd64 binary and uploads it to a DRAFT GitHub release.
+# Runs only on manual dispatch or on a quantgit-v* tag push, never on branch pushes.
+# The draft must be reviewed and published by a maintainer; ops/deploy-binary.sh
+# installs a release asset after verifying its sha256.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag, e.g. quantgit-v28.4.0-1 (created when the draft is published)
+        required: true
+        type: string
+  push:
+    tags:
+      - "quantgit-v*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      version: ${{ steps.version.outputs.version }}
+      asset: ${{ steps.version.outputs.asset }}
+    steps:
+      - name: Resolve tag and version
+        id: version
+        env:
+          INPUT_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$INPUT_TAG" =~ ^quantgit-v([0-9]+\.[0-9]+\.[0-9]+)-([0-9]+)$ ]]; then
+            echo "::error::tag must look like quantgit-v28.4.0-1"
+            exit 1
+          fi
+          version="${BASH_REMATCH[1]}"
+          {
+            echo "tag=$INPUT_TAG"
+            echo "version=$version"
+            echo "asset=quantgit-${version}-linux-amd64"
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/go-setup
+      - uses: ./.github/actions/node-setup
+
+      - name: Branding gate (source)
+        run: node tools/rebrand.mjs --check
+
+      - name: Install frontend dependencies
+        run: make deps-frontend
+
+      - name: Generate PNG icons from assets/*.svg
+        run: make generate-images
+
+      - name: Build
+        env:
+          CGO_ENABLED: "0"
+          VERSION: ${{ steps.version.outputs.version }}
+        run: make GITEA_VERSION="$VERSION" VERSION="$VERSION" TAGS=bindata build
+
+      - name: Branding gate (after generation)
+        run: node tools/rebrand.mjs --check
+
+      - name: Package
+        env:
+          ASSET: ${{ steps.version.outputs.asset }}
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          cp gitea "out/$ASSET"
+          chmod 0755 "out/$ASSET"
+          (cd out && sha256sum "$ASSET" > "$ASSET.sha256")
+          cat "out/$ASSET.sha256"
+          file "out/$ASSET"
+
+      - name: Smoke test (sqlite)
+        env:
+          ASSET: ${{ steps.version.outputs.asset }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          bin="$PWD/out/$ASSET"
+          "$bin" --version | tee version.txt
+          grep -q "version $VERSION " version.txt
+
+          work="$(mktemp -d)"
+          mkdir -p "$work/custom/conf" "$work/data" "$work/log" "$work/repos"
+          conf="$work/custom/conf/app.ini"
+          umask 077
+          {
+            echo "APP_NAME = QuantGit"
+            echo "RUN_MODE = prod"
+            echo "WORK_PATH = $work"
+            echo "[server]"
+            echo "HTTP_ADDR = 127.0.0.1"
+            echo "HTTP_PORT = 3000"
+            echo "ROOT_URL = http://127.0.0.1:3000/"
+            echo "DISABLE_SSH = true"
+            echo "OFFLINE_MODE = true"
+            echo "[database]"
+            echo "DB_TYPE = sqlite3"
+            echo "PATH = $work/data/gitea.db"
+            echo "[repository]"
+            echo "ROOT = $work/repos"
+            echo "[service]"
+            echo "DISABLE_REGISTRATION = true"
+            echo "[log]"
+            echo "MODE = console"
+            echo "LEVEL = Info"
+            echo "ROOT_PATH = $work/log"
+            echo "[security]"
+            echo "INSTALL_LOCK = true"
+            echo "SECRET_KEY = $("$bin" generate secret SECRET_KEY)"
+            echo "INTERNAL_TOKEN = $("$bin" generate secret INTERNAL_TOKEN)"
+            echo "[oauth2]"
+            echo "JWT_SECRET = $("$bin" generate secret JWT_SECRET)"
+          } > "$conf"
+
+          "$bin" web --config "$conf" --work-path "$work" > "$work/server.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true' EXIT
+
+          ok=0
+          for _ in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:3000/api/healthz > healthz.json 2>/dev/null; then ok=1; break; fi
+            if ! kill -0 "$pid" 2>/dev/null; then break; fi
+            sleep 2
+          done
+          if [ "$ok" != 1 ]; then
+            echo "::error::healthz did not pass"
+            tail -n 60 "$work/server.log"
+            exit 1
+          fi
+          cat healthz.json; echo
+
+          for path in / /user/login; do
+            curl -fsS "http://127.0.0.1:3000$path" > page.html
+            if grep -Eq 'Powered by Gitea|docs\.gitea\.com|about\.gitea\.com|gitea\.dev' page.html; then
+              echo "::error::upstream branding found on $path"
+              grep -Eo '.{0,60}(Powered by Gitea|docs\.gitea\.com|about\.gitea\.com|gitea\.dev).{0,60}' page.html | head -n 5
+              exit 1
+            fi
+            grep -q 'QuantGit' page.html
+            echo "$path ok"
+          done
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.version.outputs.asset }}
+          path: |
+            out/${{ steps.version.outputs.asset }}
+            out/${{ steps.version.outputs.asset }}.sha256
+          retention-days: 7
+          if-no-files-found: error
+
+  release:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.build.outputs.asset }}
+          path: out
+
+      - name: Verify checksum
+        working-directory: out
+        run: sha256sum -c ./*.sha256
+
+      - name: Create draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build.outputs.tag }}
+          VERSION: ${{ needs.build.outputs.version }}
+          ASSET: ${{ needs.build.outputs.asset }}
+        run: |
+          set -euo pipefail
+          sum="$(cut -d' ' -f1 "out/$ASSET.sha256")"
+          printf 'QuantGit %s (draft)\n\nBased on Gitea v%s, MIT License (see NOTICE.md).\n\nsha256 %s  %s\nsource commit %s\nworkflow run %s\n' \
+            "$TAG" "$VERSION" "$sum" "$ASSET" "$GITHUB_SHA" "$GITHUB_RUN_ID" > notes.md
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft \
+            --target "$GITHUB_SHA" --title "QuantGit $TAG" --notes-file notes.md \
+            "out/$ASSET" "out/$ASSET.sha256"

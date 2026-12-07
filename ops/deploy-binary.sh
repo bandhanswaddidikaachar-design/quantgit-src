@@ -4,9 +4,10 @@
 #   sudo ops/deploy-binary.sh --tag quantgit-v28.4.0-1 --sha256 <reviewed sha256> [--dry-run]
 #   sudo ops/deploy-binary.sh --file ./quantgit-28.4.0-linux-amd64 --sha256 <reviewed sha256>
 #
-# --sha256 is the hash approved in review. The download must match both it and the
-# .sha256 file published with the release. Draft releases need `gh` logged in
-# (or GH_TOKEN set) with read access to the repository.
+# --sha256 is the hash approved in review and is always checked. With --tag the
+# download must also match the release .sha256 file; with --file the .sha256 file
+# next to it is checked only if present. --tag needs `gh` logged in (or GH_TOKEN
+# set); the VM has no gh, so use --file there.
 #
 # Steps: download -> verify sha256 -> check ELF and version -> back up the current
 # binary -> atomic swap -> restart -> health check. If the restart or the health
@@ -93,10 +94,11 @@ got_sha="$(sha256sum "$new" | cut -d' ' -f1)"
 [ "$got_sha" = "$want_sha" ] || die "sha256 $got_sha does not match the reviewed hash $want_sha"
 log "sha256 ok: $got_sha"
 
-# 3. Sanity-check the binary before touching the service.
-if command -v file >/dev/null; then
-  file -b "$new" | grep -q 'ELF 64-bit.*x86-64' || die "not a linux x86-64 ELF binary"
-fi
+# 3. Sanity-check the binary before touching the service. Read the ELF header
+# bytes directly: `file` is not installed on the VM.
+# Bytes 0-3 magic, 4 = 2 (64-bit), 5 = 1 (little-endian), 18-19 = 3e 00 (x86-64).
+elf_hdr="$(od -An -tx1 -N20 "$new" | tr -d ' \n')"
+[[ "$elf_hdr" =~ ^7f454c460201.{24}3e00$ ]] || die "not a linux x86-64 ELF binary"
 chmod 0755 "$new"
 new_ver="$("$new" --version 2>/dev/null | sed -n 's/.* version \([^ ]*\) .*/\1/p')"
 cur_ver="$("$TARGET" --version 2>/dev/null | sed -n 's/.* version \([^ ]*\) .*/\1/p')"
@@ -136,11 +138,13 @@ stamp="$(date -u +%Y%m%dT%H%M%SZ)"
 backup="$TARGET.bak-$stamp"
 cp -p "$TARGET" "$backup"
 log "backup: $backup ($cur_sha)"
-install -m 0755 -o root -g root "$new" "$TARGET.new"
-mv -f "$TARGET.new" "$TARGET"
-log "installed $TARGET ($got_sha)"
+if ! install -m 0755 -o root -g root "$new" "$TARGET.new"; then
+  rm -f "$TARGET.new"
+  die "install to $TARGET.new failed; $TARGET is unchanged"
+fi
 
 rollback() {
+  trap - INT TERM HUP
   log "ROLLING BACK to $backup"
   install -m 0755 -o root -g root "$backup" "$TARGET.rollback"
   mv -f "$TARGET.rollback" "$TARGET"
@@ -151,6 +155,13 @@ rollback() {
   die "deploy failed AND rollback health check failed; manual action needed (backup: $backup)"
 }
 
+# From the swap until the health check passes, a lost SSH session or Ctrl-C
+# rolls back instead of leaving an unverified binary installed. Run the real
+# deploy under `systemd-run --wait --pty` or nohup so it survives a disconnect.
+trap 'echo "deploy-binary: interrupted" >&2; rollback' INT TERM HUP
+mv -f "$TARGET.new" "$TARGET"
+log "installed $TARGET ($got_sha)"
+
 # 5. Restart and check.
 if ! systemctl restart "$SERVICE"; then
   journalctl -u "$SERVICE" -n 40 --no-pager >&2 || true
@@ -160,5 +171,6 @@ if ! health_ok; then
   journalctl -u "$SERVICE" -n 40 --no-pager >&2 || true
   rollback
 fi
+trap - INT TERM HUP
 
 log "deployed $asset ($got_sha), service healthy; previous binary kept at $backup"

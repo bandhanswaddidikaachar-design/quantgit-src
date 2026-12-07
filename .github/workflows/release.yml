@@ -36,6 +36,7 @@ jobs:
         id: version
         env:
           INPUT_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           if [[ ! "$INPUT_TAG" =~ ^quantgit-v([0-9]+\.[0-9]+\.[0-9]+)-([0-9]+)$ ]]; then
@@ -43,6 +44,25 @@ jobs:
             exit 1
           fi
           version="${BASH_REMATCH[1]}"
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            # Release builds come from main only.
+            if [ "$GITHUB_REF" != refs/heads/main ]; then
+              echo "::error::dispatch releases from main only (got $GITHUB_REF)"
+              exit 1
+            fi
+            # An existing tag must point at the commit being built, or the release
+            # would pair this binary with a tag on a different commit.
+            if ref="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$INPUT_TAG" --jq '.object.type + " " + .object.sha' 2>/dev/null)"; then
+              read -r type sha <<< "$ref"
+              if [ "$type" = tag ]; then
+                sha="$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$sha" --jq '.object.sha')"
+              fi
+              if [ "$sha" != "$GITHUB_SHA" ]; then
+                echo "::error::tag $INPUT_TAG points at $sha, not $GITHUB_SHA"
+                exit 1
+              fi
+            fi
+          fi
           {
             echo "tag=$INPUT_TAG"
             echo "version=$version"

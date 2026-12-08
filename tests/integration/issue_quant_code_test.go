@@ -1,4 +1,5 @@
-// Copyright 2026 The QuantGit Authors. All rights reserved.
+// Copyright 2026 The Gitea Authors. All rights reserved.
+// Copyright 2026 The QuantGit Authors.
 // SPDX-License-Identifier: MIT
 
 package integration

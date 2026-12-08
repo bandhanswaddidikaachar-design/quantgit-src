@@ -449,6 +449,19 @@ func UpdateIssueAssignee(ctx *context.Context) {
 				return
 			}
 
+			// "attach" and "detach" only ever add or remove, so a repeated or stale request cannot flip the state.
+			// Any other action (including empty) keeps the legacy toggle behavior.
+			if action == "attach" || action == "detach" {
+				isAssigned, err := issues_model.IsUserAssignedToIssue(ctx, issue, assigneeID)
+				if err != nil {
+					ctx.ServerError("IsUserAssignedToIssue", err)
+					return
+				}
+				if isAssigned == (action == "attach") {
+					continue
+				}
+			}
+
 			_, _, err = issue_service.ToggleAssigneeWithNotify(ctx, issue, ctx.Doer, assigneeID)
 			if err != nil {
 				ctx.ServerError("ToggleAssignee", err)

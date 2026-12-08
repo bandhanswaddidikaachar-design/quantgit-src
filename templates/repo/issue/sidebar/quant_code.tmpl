@@ -1,0 +1,54 @@
+{{/* QuantGit: "Assign to Quant Code" control, see .brain/research/quantgit-quant-code.md section 5.
+Input: the issue view page data ($), which carries .Issue (with Comments, Labels, Assignees) and .IssuePageMetaData.
+Rules:
+* issues only (not pull requests), open issues only
+* only for users who can modify the issue (Write on issues, repo not archived): $pageMeta.CanModifyIssueOrPull
+* only when the bot account is an assignee candidate, i.e. a Write collaborator. The bot is added as a collaborator
+  only on repos opted in to Quant Code, so this doubles as the repo opt-in. The dispatcher allowlist stays the final authority.
+* the button posts to the existing "/issues/assignee" handler (UpdateIssueAssignee), the same endpoint the assignee picker uses,
+  protected by the same cross-origin check as every other sidebar form. No new backend endpoint. */}}
+{{$botLogin := "quant-bot"}}
+{{$pageMeta := .IssuePageMetaData}}
+{{if and $pageMeta.CanModifyIssueOrPull (not .Issue.IsPull)}}
+	{{$bot := NIL}}
+	{{range $pageMeta.AssigneesData.CandidateAssignees}}{{if eq .LowerName $botLogin}}{{$bot = .}}{{end}}{{end}}
+	{{$botAssigned := false}}
+	{{range .Issue.Assignees}}{{if eq .LowerName $botLogin}}{{$botAssigned = true}}{{end}}{{end}}
+	{{if or $botAssigned (and $bot (not .Issue.IsClosed))}}
+		<div class="divider"></div>
+		<div class="quant-code-sidebar" data-quant-code-bot="{{$botLogin}}">
+			<span class="text flex-text-block"><strong>{{svg "octicon-copilot"}} {{ctx.Locale.Tr "repo.issues.quant_code.title"}}</strong></span>
+			{{if $botAssigned}}
+				{{$failed := false}}
+				{{$needsHuman := false}}
+				{{range .Issue.Labels}}
+					{{if eq .Name "quant-code:failed"}}{{$failed = true}}{{end}}
+					{{if eq .Name "quant-code:needs-human"}}{{$needsHuman = true}}{{end}}
+				{{end}}
+				{{$session := NIL}}
+				{{range .Issue.Comments}}
+					{{if and .Poster (eq .Poster.LowerName $botLogin) (StringUtils.HasPrefix .Content "<!-- quant-code:session")}}{{$session = .}}{{end}}
+				{{end}}
+				<div class="tw-mt-2 flex-text-block">
+					{{if $failed}}
+						<span class="tw-text-red">{{svg "octicon-x-circle"}} {{ctx.Locale.Tr "repo.issues.quant_code.failed"}}</span>
+					{{else if $needsHuman}}
+						<span>{{svg "octicon-alert"}} {{ctx.Locale.Tr "repo.issues.quant_code.needs_human"}}</span>
+					{{else}}
+						<span>{{svg "octicon-sync"}} {{ctx.Locale.Tr "repo.issues.quant_code.working"}}</span>
+					{{end}}
+				</div>
+				{{if $session}}
+					<div class="tw-mt-1"><a class="muted" href="#{{$session.HashTag}}">{{ctx.Locale.Tr "repo.issues.quant_code.view_session"}}</a></div>
+				{{end}}
+			{{else}}
+				<form class="tw-mt-2 form-fetch-action single-button-form" method="post" action="{{$pageMeta.RepoLink}}/issues/assignee?issue_ids={{.Issue.ID}}">
+					<input type="hidden" name="id" value="{{$bot.ID}}">
+					<button type="submit" class="fluid ui button" data-tooltip-content="{{ctx.Locale.Tr "repo.issues.quant_code.assign_hint"}}">
+						{{svg "octicon-copilot"}} {{ctx.Locale.Tr "repo.issues.quant_code.assign"}}
+					</button>
+				</form>
+			{{end}}
+		</div>
+	{{end}}
+{{end}}

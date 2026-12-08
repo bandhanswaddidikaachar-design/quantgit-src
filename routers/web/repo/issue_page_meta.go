@@ -11,10 +11,12 @@ import (
 	"gitea.dev/models/db"
 	issues_model "gitea.dev/models/issues"
 	"gitea.dev/models/organization"
+	"gitea.dev/models/perm"
 	project_model "gitea.dev/models/project"
 	repo_model "gitea.dev/models/repo"
 	user_model "gitea.dev/models/user"
 	"gitea.dev/modules/container"
+	"gitea.dev/modules/log"
 	"gitea.dev/modules/optional"
 	shared_user "gitea.dev/routers/web/shared/user"
 	"gitea.dev/services/context"
@@ -59,10 +61,29 @@ type IssuePageMetaData struct {
 	MilestonesData *issueSidebarMilestoneData
 	ProjectsData   *issueSidebarProjectsData
 	AssigneesData  *issueSidebarAssigneesData
+
+	ctx *context.Context
+}
+
+// IsDirectCollaborator reports whether the user is a direct collaborator of the repository with at least
+// Write access, as opposed to an assignee candidate only through org team membership.
+// Used by the Quant Code sidebar control, where a direct Write collaboration is the repo opt-in.
+// It fails closed: any lookup error is logged and reported as false.
+func (d *IssuePageMetaData) IsDirectCollaborator(userID int64) bool {
+	if d.ctx == nil || d.Repository == nil || userID <= 0 {
+		return false
+	}
+	collaboration, err := repo_model.GetCollaboration(d.ctx, d.Repository.ID, userID)
+	if err != nil {
+		log.Error("GetCollaboration(repo %d, user %d): %v", d.Repository.ID, userID, err)
+		return false
+	}
+	return collaboration != nil && collaboration.Mode >= perm.AccessModeWrite
 }
 
 func retrieveRepoIssueMetaData(ctx *context.Context, repo *repo_model.Repository, issue *issues_model.Issue, isPull bool) *IssuePageMetaData {
 	data := &IssuePageMetaData{
+		ctx:           ctx,
 		RepoLink:      ctx.Repo.RepoLink,
 		Repository:    repo,
 		Issue:         issue,

@@ -146,19 +146,29 @@ func toggleUserAssignee(ctx context.Context, issue *Issue, assigneeID int64) (re
 		return false, err
 	}
 
-	// Check if the submitted user is already assigned, if yes delete him otherwise add him
-	found := false
-	i := 0
-	for ; i < len(issue.Assignees); i++ {
-		if issue.Assignees[i].ID == assigneeID {
-			found = true
-			break
-		}
+	// Check if the submitted user is already assigned, if yes delete him otherwise add him.
+	// Check the DB state, not the caller's possibly stale issue.Assignees snapshot: the
+	// handler and this model now both consult issue_assignees, so a stale in-memory list
+	// can no longer flip the decision (QuantGit NF3). Two concurrent transactions can
+	// still both pass the check under READ COMMITTED; only a unique constraint on
+	// (issue_id, assignee_id) closes that window, and that needs a schema migration.
+	found, err := IsUserAssignedToIssue(ctx, issue, assigneeID)
+	if err != nil {
+		return false, err
 	}
 
 	assigneeIn := IssueAssignees{AssigneeID: assigneeID, IssueID: issue.ID}
 	if found {
-		issue.Assignees = append(issue.Assignees[:i], issue.Assignees[i+1:]...)
+		i := -1
+		for idx, a := range issue.Assignees {
+			if a.ID == assigneeID {
+				i = idx
+				break
+			}
+		}
+		if i >= 0 {
+			issue.Assignees = append(issue.Assignees[:i], issue.Assignees[i+1:]...)
+		}
 		_, err = db.DeleteByBean(ctx, &assigneeIn)
 		if err != nil {
 			return found, err

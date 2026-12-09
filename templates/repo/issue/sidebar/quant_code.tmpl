@@ -1,7 +1,8 @@
 {{/* QuantGit: "Assign to Quant Code" control, see .brain/research/quantgit-quant-code.md section 5.
 Input: the issue view page data ($), which carries .Issue (with Comments, Labels, Assignees) and .IssuePageMetaData.
 Rules:
-* open issues and open pull requests; hidden when closed (merged PRs are closed) or locked
+* open issues and open pull requests; hidden entirely when closed (merged PRs are closed) or locked,
+  including the status block when the bot is still assigned (a locked issue is frozen for the dispatcher too)
 * only for users who can modify the issue or PR (Write on the unit, repo not archived): $pageMeta.CanModifyIssueOrPull
 * only when the bot account is an assignee candidate AND a direct collaborator of the repo. Adding the bot as a collaborator
   is the repo opt-in. Org team membership alone does not count, and the bot must never be added to org teams.
@@ -23,7 +24,7 @@ Rules:
 	{{if and $bot (not $botAssigned) (not .Issue.IsLocked)}}
 		{{$canAssign = $pageMeta.IsDirectCollaborator $bot.ID}}
 	{{end}}
-	{{if and (not .Issue.IsClosed) (or $botAssigned $canAssign)}}
+	{{if and (not .Issue.IsClosed) (not .Issue.IsLocked) (or $botAssigned $canAssign)}}
 		<div class="divider"></div>
 		<div class="quant-code-sidebar" data-quant-code-bot="{{$botLogin}}">
 			<span class="text flex-text-block"><strong>{{svg "octicon-cpu"}} {{ctx.Locale.Tr "repo.quant_code.title"}}</strong></span>

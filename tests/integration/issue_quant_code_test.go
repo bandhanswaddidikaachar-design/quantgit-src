@@ -15,6 +15,8 @@ import (
 	repo_model "gitea.dev/models/repo"
 	"gitea.dev/models/unittest"
 	user_model "gitea.dev/models/user"
+	webhook_model "gitea.dev/models/webhook"
+	webhook_module "gitea.dev/modules/webhook"
 	org_service "gitea.dev/services/org"
 	repo_service "gitea.dev/services/repository"
 	"gitea.dev/tests"
@@ -90,15 +92,35 @@ func TestIssueQuantCodeSidebar(t *testing.T) {
 	})
 
 	t.Run("Locked", func(t *testing.T) {
-		issue := unittest.AssertExistsAndLoadBean(t, &issues_model.Issue{ID: 3})
+		// pull_request.yml id 5 -> issue_id 11, head/base repo 1, open. (Fixture id 3 is a
+		// cross-repo PR, head 11 -> base 10, so it never resolved under /user2/repo1.)
+		issue := unittest.AssertExistsAndLoadBean(t, &issues_model.Issue{ID: 11})
 		require.NoError(t, issue.LoadRepo(ctx))
 		require.NoError(t, issues_model.LockIssue(ctx, &issues_model.IssueLockOptions{Doer: owner, Issue: issue}))
-		assert.False(t, quantCodeHasForm(quantCodePage(t, ownerSession, "/user2/repo1/pulls/3")))
+
+		// The assign form is hidden on a locked page.
+		assert.False(t, quantCodeHasForm(quantCodePage(t, ownerSession, "/user2/repo1/pulls/5")))
+
+		// And when the bot is still assigned, the whole status block is hidden too.
+		_, _, err := issues_model.ToggleIssueAssignee(ctx, issue, owner, bot.ID)
+		require.NoError(t, err)
+		doc := quantCodePage(t, ownerSession, "/user2/repo1/pulls/5")
+		assert.Zero(t, doc.doc.Find(".quant-code-sidebar").Length(), "locked issue must not render the status block")
 	})
 
 	t.Run("AttachIsIdempotent", func(t *testing.T) {
 		issue := unittest.AssertExistsAndLoadBean(t, &issues_model.Issue{ID: 1})
 		assigneeComments := &issues_model.Comment{IssueID: issue.ID, Type: issues_model.CommentTypeAssignees, AssigneeID: bot.ID}
+
+		// Register an active repo webhook so the issue_assign event leaves a HookTask row.
+		hook := &webhook_model.Webhook{
+			RepoID:      repo1.ID,
+			URL:         "http://localhost/quant-code-test-webhook",
+			ContentType: webhook_model.ContentTypeJSON,
+			Events:      `{"push_only":false,"send_everything":true,"choose_events":false,"events":{"issue_assign":true}}`,
+			IsActive:    true,
+		}
+		require.NoError(t, webhook_model.CreateWebhook(ctx, hook))
 
 		postQuantCodeAssignee(t, ownerSession, "/user2/repo1", issue.ID, bot.ID, "attach")
 		postQuantCodeAssignee(t, ownerSession, "/user2/repo1", issue.ID, bot.ID, "attach")
@@ -106,6 +128,11 @@ func TestIssueQuantCodeSidebar(t *testing.T) {
 		require.NoError(t, err)
 		assert.True(t, assigned, "a second attach must not unassign")
 		assert.Equal(t, 1, unittest.GetCount(t, assigneeComments), "a second attach must not add an assignee comment")
+
+		// The assign POST enqueues an issue_assign hook task; the second idempotent
+		// attach must not enqueue a second one.
+		unittest.AssertExistsAndLoadBean(t, &webhook_model.HookTask{HookID: hook.ID, EventType: webhook_module.HookEventIssueAssign})
+		assert.Equal(t, 1, unittest.GetCount(t, &webhook_model.HookTask{HookID: hook.ID, EventType: webhook_module.HookEventIssueAssign}), "one attach must enqueue exactly one issue_assign hook task")
 
 		doc := quantCodePage(t, ownerSession, "/user2/repo1/issues/1")
 		assert.False(t, quantCodeHasForm(doc))

@@ -74,11 +74,11 @@ compatibility. Run `./gitea web` to start a server, or `./gitea help` for the
 available commands.
 
 Release tags use the form `quantgit-v28.4.0-N`. The release workflow builds
-`quantgit-<version>-linux-amd64`, publishes a draft release with its SHA-256, and
-a maintainer installs it with:
+`quantgit-<version>-linux-amd64` and publishes a draft release with its SHA-256.
+Copy the asset to the VM and install it there (the VM has no `gh`):
 
 ```bash
-sudo ops/deploy-binary.sh --tag quantgit-v28.4.0-N --sha256 <reviewed-hash>
+sudo ops/deploy-binary.sh --file ./quantgit-28.4.0-linux-amd64 --sha256 <reviewed-hash>
 ```
 
 ## Branding and attribution

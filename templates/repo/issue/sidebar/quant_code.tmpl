@@ -1,0 +1,78 @@
+{{/* QuantGit: "Assign to Quant Code" control, see .brain/research/quantgit-quant-code.md section 5.
+Input: the issue view page data ($), which carries .Issue (with Comments, Labels, Assignees) and .IssuePageMetaData.
+Rules:
+* open issues and open pull requests; hidden entirely when closed (merged PRs are closed) or locked,
+  including the status block when the bot is still assigned (a locked issue is frozen for the dispatcher too)
+* only for users who can modify the issue or PR (Write on the unit, repo not archived): $pageMeta.CanModifyIssueOrPull
+* only when the bot account is an assignee candidate AND a direct collaborator of the repo. Adding the bot as a collaborator
+  is the repo opt-in. Org team membership alone does not count, and the bot must never be added to org teams.
+  The dispatcher allowlist stays the final authority.
+* the button posts action=attach to the existing "/issues/assignee" handler (UpdateIssueAssignee). attach never unassigns,
+  so a double click or a stale page cannot remove the bot. Same route, permission checks and cross-origin check as the assignee picker.
+* the status line never claims activity on its own: "working" is shown only when the dispatcher set quant-code:running.
+  data-quant-code-state carries the state for tests: assigned, queued, running, failed, needs-human. */}}
+{{/* Must match the bot login in the Quant Code dispatcher config. This is the only place it is set in the templates. */}}
+{{$botLogin := "quant-bot"}}
+{{$pageMeta := .IssuePageMetaData}}
+{{if $pageMeta.CanModifyIssueOrPull}}
+	{{$bot := NIL}}
+	{{range $pageMeta.AssigneesData.CandidateAssignees}}{{if eq .LowerName $botLogin}}{{$bot = .}}{{end}}{{end}}
+	{{$botAssignee := NIL}}
+	{{range .Issue.Assignees}}{{if eq .LowerName $botLogin}}{{$botAssignee = .}}{{end}}{{end}}
+	{{$botAssigned := false}}{{if $botAssignee}}{{$botAssigned = true}}{{end}}
+	{{$canAssign := false}}
+	{{if and $bot (not $botAssigned) (not .Issue.IsLocked)}}
+		{{$canAssign = $pageMeta.IsDirectCollaborator $bot.ID}}
+	{{end}}
+	{{if and (not .Issue.IsClosed) (not .Issue.IsLocked) (or $botAssigned $canAssign)}}
+		<div class="divider"></div>
+		<div class="quant-code-sidebar" data-quant-code-bot="{{$botLogin}}">
+			<span class="text flex-text-block"><strong>{{svg "octicon-cpu"}} {{ctx.Locale.Tr "repo.quant_code.title"}}</strong></span>
+			{{if $botAssigned}}
+				{{$queued := false}}{{$running := false}}{{$failed := false}}{{$needsHuman := false}}
+				{{range .Issue.Labels}}
+					{{if eq .Name "quant-code:queued"}}{{$queued = true}}{{end}}
+					{{if eq .Name "quant-code:running"}}{{$running = true}}{{end}}
+					{{if eq .Name "quant-code:failed"}}{{$failed = true}}{{end}}
+					{{if eq .Name "quant-code:needs-human"}}{{$needsHuman = true}}{{end}}
+				{{end}}
+				{{/* precedence: failed > needs-human > running > queued > assigned */}}
+				{{$state := "assigned"}}
+				{{if $failed}}{{$state = "failed"}}
+				{{else if $needsHuman}}{{$state = "needs-human"}}
+				{{else if $running}}{{$state = "running"}}
+				{{else if $queued}}{{$state = "queued"}}
+				{{end}}
+				{{$session := NIL}}
+				{{range .Issue.Comments}}
+					{{if and (eq .PosterID $botAssignee.ID) (StringUtils.HasPrefix .Content "<!-- quant-code:session")}}{{$session = .}}{{end}}
+				{{end}}
+				<div class="tw-mt-2 flex-text-block" data-quant-code-state="{{$state}}">
+					{{if eq $state "failed"}}
+						<span class="tw-text-red">{{svg "octicon-x-circle"}} {{ctx.Locale.Tr "repo.quant_code.failed"}}</span>
+					{{else if eq $state "needs-human"}}
+						<span>{{svg "octicon-alert"}} {{ctx.Locale.Tr "repo.quant_code.needs_human"}}</span>
+					{{else if eq $state "running"}}
+						<span>{{svg "octicon-sync"}} {{ctx.Locale.Tr "repo.quant_code.running"}}</span>
+					{{else if eq $state "queued"}}
+						<span>{{svg "octicon-clock"}} {{ctx.Locale.Tr "repo.quant_code.queued"}}</span>
+					{{else}}
+						<span>{{svg "octicon-person"}} {{ctx.Locale.Tr "repo.quant_code.assigned"}}</span>
+					{{end}}
+				</div>
+				{{if $session}}
+					<div class="tw-mt-1"><a class="muted" href="#{{$session.HashTag}}">{{ctx.Locale.Tr "repo.quant_code.view_session"}}</a></div>
+				{{end}}
+			{{else}}
+				<form class="tw-mt-2 form-fetch-action single-button-form quant-code-assign-form" method="post" action="{{$pageMeta.RepoLink}}/issues/assignee?issue_ids={{.Issue.ID}}">
+					<input type="hidden" name="action" value="attach">
+					<input type="hidden" name="id" value="{{$bot.ID}}">
+					<button type="submit" class="fluid ui button">
+						{{svg "octicon-cpu"}} {{ctx.Locale.Tr "repo.quant_code.assign"}}
+					</button>
+				</form>
+				<p class="tw-mt-1 tw-mb-0 tw-text-xs tw-text-text-light">{{if .Issue.IsPull}}{{ctx.Locale.Tr "repo.quant_code.assign_hint_pull"}}{{else}}{{ctx.Locale.Tr "repo.quant_code.assign_hint"}}{{end}}</p>
+			{{end}}
+		</div>
+	{{end}}
+{{end}}

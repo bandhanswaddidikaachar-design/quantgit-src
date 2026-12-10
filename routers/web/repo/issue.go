@@ -425,10 +425,30 @@ func UpdateIssueAssignee(ctx *context.Context) {
 	assigneeID := ctx.FormInt64("id")
 	action := ctx.FormString("action")
 
+	// QuantGit: the Quant Code dispatcher bot must never be removed by a bulk action
+	// or a stale toggle; the dispatcher treats unassignment as a stop signal.
+	// Must match $botLogin in templates/repo/issue/sidebar/quant_code.tmpl.
+	const quantCodeBotLogin = "quant-bot"
+	var quantCodeBot *user_model.User
+	if action == "clear" || action == "" {
+		bot, err := user_model.GetUserByName(ctx, quantCodeBotLogin)
+		switch {
+		case err == nil && bot.IsUserTypeIndividual():
+			quantCodeBot = bot
+		case err != nil && !user_model.IsErrUserNotExist(err):
+			log.Warn("UpdateIssueAssignee: GetUserByName(%q): %v", quantCodeBotLogin, err)
+		}
+	}
+
 	for _, issue := range issues {
 		switch action {
 		case "clear":
-			if err := issue_service.DeleteNotPassedAssignee(ctx, issue, ctx.Doer, []*user_model.User{}); err != nil {
+			// QuantGit: keep the dispatcher bot assigned on "Clear assignees".
+			var keep []*user_model.User
+			if quantCodeBot != nil {
+				keep = []*user_model.User{quantCodeBot}
+			}
+			if err := issue_service.DeleteNotPassedAssignee(ctx, issue, ctx.Doer, keep); err != nil {
 				ctx.ServerError("ClearAssignees", err)
 				return
 			}
@@ -447,6 +467,29 @@ func UpdateIssueAssignee(ctx *context.Context) {
 			if !valid {
 				ctx.ServerError("canBeAssigned", repo_model.ErrUserDoesNotHaveAccessToRepo{UserID: assigneeID, RepoName: issue.Repo.Name})
 				return
+			}
+
+			// "attach" and "detach" only ever add or remove, so a repeated or stale request cannot flip the state.
+			if action == "attach" || action == "detach" {
+				isAssigned, err := issues_model.IsUserAssignedToIssue(ctx, issue, assigneeID)
+				if err != nil {
+					ctx.ServerError("IsUserAssignedToIssue", err)
+					return
+				}
+				if isAssigned == (action == "attach") {
+					continue
+				}
+			} else if quantCodeBot != nil && assignee.ID == quantCodeBot.ID {
+				// QuantGit: the batch issue-list picker sends an empty action (toggle).
+				// Never let it remove the dispatcher bot; attaching it again is a no-op.
+				isAssigned, err := issues_model.IsUserAssignedToIssue(ctx, issue, assigneeID)
+				if err != nil {
+					ctx.ServerError("IsUserAssignedToIssue", err)
+					return
+				}
+				if isAssigned {
+					continue
+				}
 			}
 
 			_, _, err = issue_service.ToggleAssigneeWithNotify(ctx, issue, ctx.Doer, assigneeID)
